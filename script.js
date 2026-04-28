@@ -213,11 +213,11 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function moveLayerUp() {
-        if (appState.currentLayerIndex > 0) {
+        if (appState.currentLayerIndex < appState.layers.length - 1) {
             const temp = appState.layers[appState.currentLayerIndex];
-            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex - 1];
-            appState.layers[appState.currentLayerIndex - 1] = temp;
-            appState.currentLayerIndex--;
+            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex + 1];
+            appState.layers[appState.currentLayerIndex + 1] = temp;
+            appState.currentLayerIndex++;
             updateLayersUI();
             updateCanvasTransform();
             saveToHistory('Move Layer Up');
@@ -227,11 +227,11 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function moveLayerDown() {
-        if (appState.currentLayerIndex < appState.layers.length - 1) {
+        if (appState.currentLayerIndex > 0) {
             const temp = appState.layers[appState.currentLayerIndex];
-            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex + 1];
-            appState.layers[appState.currentLayerIndex + 1] = temp;
-            appState.currentLayerIndex++;
+            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex - 1];
+            appState.layers[appState.currentLayerIndex - 1] = temp;
+            appState.currentLayerIndex--;
             updateLayersUI();
             updateCanvasTransform();
             saveToHistory('Move Layer Down');
@@ -625,6 +625,57 @@ document.addEventListener('DOMContentLoaded', function() {
         updateCanvasTransform();
     }
 
+    function updateSelectedObjectProperty(property, value) {
+        if (appState.selectedObjects.length === 0) return false;
+        
+        let updated = false;
+        const currentLayer = appState.layers[appState.currentLayerIndex];
+        
+        for (const obj of appState.selectedObjects) {
+            if (property === 'fill' && (obj.type === 'rectangle' || obj.type === 'circle')) {
+                obj.fill = value;
+                updated = true;
+            } else if (property === 'stroke' && (obj.type === 'rectangle' || obj.type === 'circle' || obj.type === 'line' || obj.type === 'arrow')) {
+                obj.stroke = value;
+                updated = true;
+            } else if (property === 'strokeWidth' && (obj.type === 'rectangle' || obj.type === 'circle' || obj.type === 'line' || obj.type === 'arrow')) {
+                obj.strokeWidth = value;
+                updated = true;
+            } else if (property === 'noFill' && (obj.type === 'rectangle' || obj.type === 'circle')) {
+                obj.noFill = value;
+                updated = true;
+            } else if (property === 'fontFamily' && obj.type === 'text') {
+                obj.fontFamily = value;
+                updated = true;
+            } else if (property === 'fontSize' && obj.type === 'text') {
+                obj.fontSize = value;
+                updated = true;
+            } else if (property === 'color' && obj.type === 'text') {
+                obj.color = value;
+                updated = true;
+            } else if (property === 'bold' && obj.type === 'text') {
+                obj.bold = value;
+                updated = true;
+            } else if (property === 'italic' && obj.type === 'text') {
+                obj.italic = value;
+                updated = true;
+            } else if (property === 'underline' && obj.type === 'text') {
+                obj.underline = value;
+                updated = true;
+            } else if (property === 'align' && obj.type === 'text') {
+                obj.align = value;
+                updated = true;
+            }
+        }
+        
+        if (updated) {
+            updateCanvasTransform();
+            updateLayersUI();
+        }
+        
+        return updated;
+    }
+
     function deleteSelected() {
         if (appState.selectedObjects.length === 0) return;
         const currentLayer = appState.layers[appState.currentLayerIndex];
@@ -650,7 +701,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (overlay && overlayTextarea) {
                 overlay.style.display = 'flex';
                 overlayTextarea.value = '';
-                overlayTextarea.focus();
+                setTimeout(() => overlayTextarea.focus(), 50);
                 overlayTextarea.style.fontFamily = appState.fontFamily;
                 overlayTextarea.style.fontSize = `${appState.fontSize}px`;
                 overlayTextarea.style.color = appState.textColor;
@@ -664,28 +715,28 @@ document.addEventListener('DOMContentLoaded', function() {
         
         isEditingInlineText = true;
         
-        const canvasRect = canvas.getBoundingClientRect();
-        const wrapperRect = canvasWrapper.getBoundingClientRect();
-        
-        const left = (x * appState.zoom) + (canvasRect.left - wrapperRect.left);
-        const top = (y * appState.zoom) + (canvasRect.top - wrapperRect.top) - (appState.fontSize * 0.7);
-        
         inlineInput.style.display = 'block';
-        inlineInput.style.left = `${left}px`;
-        inlineInput.style.top = `${top}px`;
+        inlineInput.style.left = `${x}px`;
+        inlineInput.style.top = `${y - appState.fontSize * 0.7}px`;
+        inlineInput.style.transformOrigin = 'left top';
+        inlineInput.style.transform = `scale(${1 / appState.zoom})`;
         
         textarea.value = '';
         textarea.style.fontFamily = appState.fontFamily;
-        textarea.style.fontSize = `${appState.fontSize}px`;
+        textarea.style.fontSize = `${appState.fontSize * appState.zoom}px`;
         textarea.style.color = appState.textColor;
         textarea.style.fontWeight = appState.textBold ? 'bold' : 'normal';
         textarea.style.fontStyle = appState.textItalic ? 'italic' : 'normal';
         textarea.style.textDecoration = appState.textUnderline ? 'underline' : 'none';
         textarea.style.textAlign = appState.textAlign;
-        textarea.style.minWidth = '100px';
-        textarea.style.minHeight = `${appState.fontSize + 10}px`;
+        textarea.style.minWidth = `${100 * appState.zoom}px`;
+        textarea.style.minHeight = `${(appState.fontSize + 10) * appState.zoom}px`;
         
-        textarea.focus();
+        setTimeout(() => {
+            if (isEditingInlineText) {
+                textarea.focus();
+            }
+        }, 50);
     }
 
     function hideTextInput() {
@@ -1201,26 +1252,67 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('brush-opacity').addEventListener('input', (e) => { appState.brushOpacity = parseInt(e.target.value); document.getElementById('opacity-display').textContent = `${appState.brushOpacity}%`; });
         document.getElementById('brush-hardness').addEventListener('input', (e) => { appState.brushHardness = parseInt(e.target.value); document.getElementById('hardness-display').textContent = `${appState.brushHardness}%`; });
         
-        document.getElementById('shape-fill').addEventListener('input', (e) => { appState.shapeFill = e.target.value; });
-        document.getElementById('shape-stroke').addEventListener('input', (e) => { appState.shapeStroke = e.target.value; });
-        document.getElementById('stroke-width').addEventListener('input', (e) => { appState.strokeWidth = parseInt(e.target.value); document.getElementById('stroke-width-display').textContent = appState.strokeWidth; });
-        document.getElementById('no-fill').addEventListener('change', (e) => { appState.noFill = e.target.checked; });
+        document.getElementById('shape-fill').addEventListener('input', (e) => { 
+            appState.shapeFill = e.target.value; 
+            updateSelectedObjectProperty('fill', e.target.value);
+        });
+        document.getElementById('shape-stroke').addEventListener('input', (e) => { 
+            appState.shapeStroke = e.target.value; 
+            updateSelectedObjectProperty('stroke', e.target.value);
+        });
+        document.getElementById('stroke-width').addEventListener('input', (e) => { 
+            appState.strokeWidth = parseInt(e.target.value); 
+            document.getElementById('stroke-width-display').textContent = appState.strokeWidth; 
+            updateSelectedObjectProperty('strokeWidth', appState.strokeWidth);
+        });
+        document.getElementById('no-fill').addEventListener('change', (e) => { 
+            appState.noFill = e.target.checked; 
+            updateSelectedObjectProperty('noFill', e.target.checked);
+        });
         
-        document.getElementById('font-family').addEventListener('change', (e) => { appState.fontFamily = e.target.value; });
-        document.getElementById('font-size').addEventListener('input', (e) => { appState.fontSize = parseInt(e.target.value); document.getElementById('font-size-display').textContent = appState.fontSize; });
-        document.getElementById('text-color').addEventListener('input', (e) => { appState.textColor = e.target.value; });
-        document.getElementById('text-bold').addEventListener('click', (e) => { e.preventDefault(); appState.textBold = !appState.textBold; e.target.classList.toggle('active', appState.textBold); });
-        document.getElementById('text-italic').addEventListener('click', (e) => { e.preventDefault(); appState.textItalic = !appState.textItalic; e.target.classList.toggle('active', appState.textItalic); });
-        document.getElementById('text-underline').addEventListener('click', (e) => { e.preventDefault(); appState.textUnderline = !appState.textUnderline; e.target.classList.toggle('active', appState.textUnderline); });
+        document.getElementById('font-family').addEventListener('change', (e) => { 
+            appState.fontFamily = e.target.value; 
+            updateSelectedObjectProperty('fontFamily', e.target.value);
+        });
+        document.getElementById('font-size').addEventListener('input', (e) => { 
+            appState.fontSize = parseInt(e.target.value); 
+            document.getElementById('font-size-display').textContent = appState.fontSize; 
+            updateSelectedObjectProperty('fontSize', appState.fontSize);
+        });
+        document.getElementById('text-color').addEventListener('input', (e) => { 
+            appState.textColor = e.target.value; 
+            updateSelectedObjectProperty('color', e.target.value);
+        });
+        document.getElementById('text-bold').addEventListener('click', (e) => { 
+            e.preventDefault(); 
+            appState.textBold = !appState.textBold; 
+            e.target.classList.toggle('active', appState.textBold); 
+            updateSelectedObjectProperty('bold', appState.textBold);
+        });
+        document.getElementById('text-italic').addEventListener('click', (e) => { 
+            e.preventDefault(); 
+            appState.textItalic = !appState.textItalic; 
+            e.target.classList.toggle('active', appState.textItalic); 
+            updateSelectedObjectProperty('italic', appState.textItalic);
+        });
+        document.getElementById('text-underline').addEventListener('click', (e) => { 
+            e.preventDefault(); 
+            appState.textUnderline = !appState.textUnderline; 
+            e.target.classList.toggle('active', appState.textUnderline); 
+            updateSelectedObjectProperty('underline', appState.textUnderline);
+        });
         
         document.querySelectorAll('.align-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.preventDefault();
                 document.querySelectorAll('.align-btn').forEach(b => b.classList.remove('active'));
                 e.target.classList.add('active');
-                if (e.target.id === 'text-left') appState.textAlign = 'left';
-                if (e.target.id === 'text-center') appState.textAlign = 'center';
-                if (e.target.id === 'text-right') appState.textAlign = 'right';
+                let alignValue = 'left';
+                if (e.target.id === 'text-left') alignValue = 'left';
+                if (e.target.id === 'text-center') alignValue = 'center';
+                if (e.target.id === 'text-right') alignValue = 'right';
+                appState.textAlign = alignValue;
+                updateSelectedObjectProperty('align', alignValue);
             });
         });
         
@@ -1332,10 +1424,18 @@ document.addEventListener('DOMContentLoaded', function() {
             });
             inlineTextArea.addEventListener('blur', (e) => {
                 setTimeout(() => {
-                    if (isEditingInlineText) {
-                        confirmInlineText();
+                    const activeElement = document.activeElement;
+                    const inlineInput = document.getElementById('inline-text-input');
+                    if (isEditingInlineText && activeElement !== inlineTextArea && 
+                        (!inlineInput || !inlineInput.contains(activeElement))) {
+                        const text = inlineTextArea.value.trim();
+                        if (text) {
+                            confirmInlineText();
+                        } else {
+                            hideTextInput();
+                        }
                     }
-                }, 100);
+                }, 200);
             });
         }
         
