@@ -9,6 +9,9 @@ document.addEventListener('DOMContentLoaded', function() {
         panX: 0,
         panY: 0,
         rotation: 0,
+        isPanning: false,
+        panStartX: 0,
+        panStartY: 0,
         currentTool: 'select',
         previousTool: 'select',
         isDrawing: false,
@@ -57,13 +60,23 @@ document.addEventListener('DOMContentLoaded', function() {
     const canvas = document.getElementById('drawing-canvas');
     const ctx = canvas.getContext('2d');
     const canvasContainer = document.getElementById('canvas-container');
+    const canvasWrapper = document.getElementById('canvas-wrapper');
     let shapePreview = null;
+
+    function applyViewTransform() {
+        if (canvasWrapper) {
+            canvasWrapper.style.transform = `translate(${appState.panX}px, ${appState.panY}px) scale(${appState.zoom})`;
+            canvasWrapper.style.transformOrigin = 'center center';
+        }
+        updateZoomDisplay();
+    }
 
     function resizeCanvas() {
         canvas.width = appState.canvasWidth;
         canvas.height = appState.canvasHeight;
         updateCanvasTransform();
         document.getElementById('canvas-size').textContent = `${appState.canvasWidth} x ${appState.canvasHeight}`;
+        applyViewTransform();
     }
 
     function updateCanvasTransform() {
@@ -195,7 +208,35 @@ document.addEventListener('DOMContentLoaded', function() {
             if (appState.currentLayerIndex >= appState.layers.length) appState.currentLayerIndex = appState.layers.length - 1;
             updateLayersUI();
             updateCanvasTransform();
-            saveToHistory();
+            saveToHistory('Delete Layer');
+        }
+    }
+
+    function moveLayerUp() {
+        if (appState.currentLayerIndex > 0) {
+            const temp = appState.layers[appState.currentLayerIndex];
+            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex - 1];
+            appState.layers[appState.currentLayerIndex - 1] = temp;
+            appState.currentLayerIndex--;
+            updateLayersUI();
+            updateCanvasTransform();
+            saveToHistory('Move Layer Up');
+        } else {
+            showMessage('Layer is already at the top!');
+        }
+    }
+
+    function moveLayerDown() {
+        if (appState.currentLayerIndex < appState.layers.length - 1) {
+            const temp = appState.layers[appState.currentLayerIndex];
+            appState.layers[appState.currentLayerIndex] = appState.layers[appState.currentLayerIndex + 1];
+            appState.layers[appState.currentLayerIndex + 1] = temp;
+            appState.currentLayerIndex++;
+            updateLayersUI();
+            updateCanvasTransform();
+            saveToHistory('Move Layer Down');
+        } else {
+            showMessage('Layer is already at the bottom!');
         }
     }
 
@@ -370,8 +411,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function getCanvasCoordinates(e) {
         const rect = canvas.getBoundingClientRect();
-        let x = (e.clientX - rect.left) * (canvas.width / rect.width);
-        let y = (e.clientY - rect.top) * (canvas.height / rect.height);
+        let x = (e.clientX - rect.left) / appState.zoom;
+        let y = (e.clientY - rect.top) / appState.zoom;
         if (appState.snapToGrid) { x = snapToGrid(x); y = snapToGrid(y); }
         if (appState.snapToGuides) { x = snapToGuides(x, 'vertical'); y = snapToGuides(y, 'horizontal'); }
         return [x, y];
@@ -392,6 +433,14 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function startDrawing(e) {
+        if (appState.currentTool === 'hand') {
+            appState.isPanning = true;
+            appState.panStartX = e.clientX - appState.panX;
+            appState.panStartY = e.clientY - appState.panY;
+            canvas.style.cursor = 'grabbing';
+            return;
+        }
+        
         const [x, y] = getCanvasCoordinates(e);
         appState.isDrawing = true;
         appState.startX = x;
@@ -399,6 +448,13 @@ document.addEventListener('DOMContentLoaded', function() {
         appState.lastX = x;
         appState.lastY = y;
         const currentLayer = appState.layers[appState.currentLayerIndex];
+        
+        if (currentLayer.locked) {
+            showMessage('Layer is locked!');
+            appState.isDrawing = false;
+            return;
+        }
+        
         switch (appState.currentTool) {
             case 'pen':
                 currentLayer.objects.push({ type: 'path', points: [{ x, y }], color: appState.primaryColor, size: appState.brushSize, opacity: appState.brushOpacity, isEraser: false });
@@ -427,18 +483,23 @@ document.addEventListener('DOMContentLoaded', function() {
                 const clickedOnSelection = checkClickOnSelection(x, y);
                 if (!clickedOnSelection) selectObjectAt(x, y);
                 break;
-            case 'hand':
-                canvas.style.cursor = 'grabbing';
-                break;
         }
         updateCanvasTransform();
     }
 
     function draw(e) {
+        if (appState.isPanning) {
+            appState.panX = e.clientX - appState.panStartX;
+            appState.panY = e.clientY - appState.panStartY;
+            applyViewTransform();
+            return;
+        }
+        
         if (!appState.isDrawing) return;
         const [x, y] = getCanvasCoordinates(e);
         document.getElementById('coordinates').textContent = `X: ${Math.round(x)}, Y: ${Math.round(y)}`;
         const currentLayer = appState.layers[appState.currentLayerIndex];
+        
         switch (appState.currentTool) {
             case 'pen':
             case 'eraser':
@@ -462,23 +523,75 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function stopDrawing() {
+        if (appState.isPanning) {
+            appState.isPanning = false;
+            canvas.style.cursor = 'grab';
+            return;
+        }
+        
         if (!appState.isDrawing) return;
         appState.isDrawing = false;
         const currentLayer = appState.layers[appState.currentLayerIndex];
+        
+        let actionName = null;
+        
         switch (appState.currentTool) {
             case 'rectangle':
             case 'circle':
             case 'line':
             case 'arrow':
-                if (shapePreview) { currentLayer.objects.push({ ...shapePreview }); shapePreview = null; }
+                if (shapePreview) {
+                    const hasValidShape = checkValidShape(shapePreview);
+                    if (hasValidShape) {
+                        currentLayer.objects.push({ ...shapePreview });
+                        actionName = `Draw ${capitalizeFirst(appState.currentTool)}`;
+                    }
+                    shapePreview = null;
+                }
                 break;
-            case 'hand':
-                canvas.style.cursor = 'grab';
+            case 'pen':
+                const lastPenPath = currentLayer.objects[currentLayer.objects.length - 1];
+                if (lastPenPath && lastPenPath.type === 'path' && lastPenPath.points.length >= 2) {
+                    actionName = 'Draw Path';
+                } else if (lastPenPath) {
+                    currentLayer.objects.pop();
+                }
+                break;
+            case 'eraser':
+                const lastEraserPath = currentLayer.objects[currentLayer.objects.length - 1];
+                if (lastEraserPath && lastEraserPath.type === 'path' && lastEraserPath.points.length >= 2) {
+                    actionName = 'Erase';
+                } else if (lastEraserPath) {
+                    currentLayer.objects.pop();
+                }
                 break;
         }
-        saveToHistory();
+        
+        if (actionName) {
+            saveToHistory(actionName);
+        }
         updateLayersUI();
         updateCanvasTransform();
+    }
+
+    function checkValidShape(shape) {
+        switch (shape.type) {
+            case 'rectangle':
+                return Math.abs(shape.width) > 2 || Math.abs(shape.height) > 2;
+            case 'circle':
+                return shape.radius > 2;
+            case 'line':
+            case 'arrow':
+                const dx = shape.x2 - shape.x1;
+                const dy = shape.y2 - shape.y1;
+                return Math.sqrt(dx * dx + dy * dy) > 2;
+            default:
+                return false;
+        }
+    }
+
+    function capitalizeFirst(str) {
+        return str.charAt(0).toUpperCase() + str.slice(1);
     }
 
     function selectObjectAt(x, y) {
@@ -525,12 +638,43 @@ document.addEventListener('DOMContentLoaded', function() {
         updateCanvasTransform();
     }
 
+    let isEditingInlineText = false;
+
     function showTextInput(x, y) {
-        const overlay = document.getElementById('text-input-overlay');
-        const textarea = document.getElementById('text-input-area');
-        overlay.style.display = 'flex';
+        const inlineInput = document.getElementById('inline-text-input');
+        const textarea = document.getElementById('inline-text-area');
+        
+        if (!inlineInput || !textarea) {
+            const overlay = document.getElementById('text-input-overlay');
+            const overlayTextarea = document.getElementById('text-input-area');
+            if (overlay && overlayTextarea) {
+                overlay.style.display = 'flex';
+                overlayTextarea.value = '';
+                overlayTextarea.focus();
+                overlayTextarea.style.fontFamily = appState.fontFamily;
+                overlayTextarea.style.fontSize = `${appState.fontSize}px`;
+                overlayTextarea.style.color = appState.textColor;
+                overlayTextarea.style.fontWeight = appState.textBold ? 'bold' : 'normal';
+                overlayTextarea.style.fontStyle = appState.textItalic ? 'italic' : 'normal';
+                overlayTextarea.style.textDecoration = appState.textUnderline ? 'underline' : 'none';
+                overlayTextarea.style.textAlign = appState.textAlign;
+            }
+            return;
+        }
+        
+        isEditingInlineText = true;
+        
+        const canvasRect = canvas.getBoundingClientRect();
+        const wrapperRect = canvasWrapper.getBoundingClientRect();
+        
+        const left = (x * appState.zoom) + (canvasRect.left - wrapperRect.left);
+        const top = (y * appState.zoom) + (canvasRect.top - wrapperRect.top) - (appState.fontSize * 0.7);
+        
+        inlineInput.style.display = 'block';
+        inlineInput.style.left = `${left}px`;
+        inlineInput.style.top = `${top}px`;
+        
         textarea.value = '';
-        textarea.focus();
         textarea.style.fontFamily = appState.fontFamily;
         textarea.style.fontSize = `${appState.fontSize}px`;
         textarea.style.color = appState.textColor;
@@ -538,31 +682,136 @@ document.addEventListener('DOMContentLoaded', function() {
         textarea.style.fontStyle = appState.textItalic ? 'italic' : 'normal';
         textarea.style.textDecoration = appState.textUnderline ? 'underline' : 'none';
         textarea.style.textAlign = appState.textAlign;
+        textarea.style.minWidth = '100px';
+        textarea.style.minHeight = `${appState.fontSize + 10}px`;
+        
+        textarea.focus();
     }
 
     function hideTextInput() {
-        document.getElementById('text-input-overlay').style.display = 'none';
+        const overlay = document.getElementById('text-input-overlay');
+        if (overlay) overlay.style.display = 'none';
+        
+        const inlineInput = document.getElementById('inline-text-input');
+        if (inlineInput) inlineInput.style.display = 'none';
+        
+        isEditingInlineText = false;
     }
 
-    function confirmText() {
-        const textarea = document.getElementById('text-input-area');
+    function confirmInlineText() {
+        const textarea = document.getElementById('inline-text-area');
+        if (!textarea) {
+            confirmText();
+            return;
+        }
+        
         const text = textarea.value.trim();
         if (text) {
             const currentLayer = appState.layers[appState.currentLayerIndex];
-            currentLayer.objects.push({ type: 'text', text, x: appState.textInputPosition.x, y: appState.textInputPosition.y, fontFamily: appState.fontFamily, fontSize: appState.fontSize, color: appState.textColor, bold: appState.textBold, italic: appState.textItalic, underline: appState.textUnderline, align: appState.textAlign, opacity: 100 });
-            saveToHistory();
+            currentLayer.objects.push({ 
+                type: 'text', 
+                text, 
+                x: appState.textInputPosition.x, 
+                y: appState.textInputPosition.y, 
+                fontFamily: appState.fontFamily, 
+                fontSize: appState.fontSize, 
+                color: appState.textColor, 
+                bold: appState.textBold, 
+                italic: appState.textItalic, 
+                underline: appState.textUnderline, 
+                align: appState.textAlign, 
+                opacity: 100 
+            });
+            saveToHistory('Add Text');
             updateLayersUI();
             updateCanvasTransform();
         }
         hideTextInput();
     }
 
-    function saveToHistory() {
-        if (appState.historyIndex < appState.history.length - 1) appState.history = appState.history.slice(0, appState.historyIndex + 1);
-        const snapshot = { layers: JSON.parse(JSON.stringify(appState.layers)), currentLayerIndex: appState.currentLayerIndex, canvasWidth: appState.canvasWidth, canvasHeight: appState.canvasHeight, canvasBackgroundColor: appState.canvasBackgroundColor, canvasTransparent: appState.canvasTransparent, timestamp: Date.now() };
+    function confirmText() {
+        const textarea = document.getElementById('text-input-area');
+        if (!textarea) {
+            hideTextInput();
+            return;
+        }
+        const text = textarea.value.trim();
+        if (text) {
+            const currentLayer = appState.layers[appState.currentLayerIndex];
+            currentLayer.objects.push({ 
+                type: 'text', 
+                text, 
+                x: appState.textInputPosition.x, 
+                y: appState.textInputPosition.y, 
+                fontFamily: appState.fontFamily, 
+                fontSize: appState.fontSize, 
+                color: appState.textColor, 
+                bold: appState.textBold, 
+                italic: appState.textItalic, 
+                underline: appState.textUnderline, 
+                align: appState.textAlign, 
+                opacity: 100 
+            });
+            saveToHistory('Add Text');
+            updateLayersUI();
+            updateCanvasTransform();
+        }
+        hideTextInput();
+    }
+
+    function getStateSnapshot() {
+        return {
+            layers: JSON.parse(JSON.stringify(appState.layers)),
+            currentLayerIndex: appState.currentLayerIndex,
+            canvasWidth: appState.canvasWidth,
+            canvasHeight: appState.canvasHeight,
+            canvasBackgroundColor: appState.canvasBackgroundColor,
+            canvasTransparent: appState.canvasTransparent
+        };
+    }
+
+    function isStateSignificantlyDifferent(snapshot1, snapshot2) {
+        if (!snapshot1 || !snapshot2) return true;
+        
+        if (snapshot1.layers.length !== snapshot2.layers.length) return true;
+        
+        for (let i = 0; i < snapshot1.layers.length; i++) {
+            if (snapshot1.layers[i].objects.length !== snapshot2.layers[i].objects.length) {
+                return true;
+            }
+        }
+        
+        return false;
+    }
+
+    let lastSavedState = null;
+
+    function saveToHistory(actionName = 'Change') {
+        const currentState = getStateSnapshot();
+        
+        if (!isStateSignificantlyDifferent(lastSavedState, currentState)) {
+            return;
+        }
+        
+        if (appState.historyIndex < appState.history.length - 1) {
+            appState.history = appState.history.slice(0, appState.historyIndex + 1);
+        }
+        
+        const snapshot = {
+            ...currentState,
+            actionName: actionName,
+            timestamp: Date.now()
+        };
+        
         appState.history.push(snapshot);
         appState.historyIndex = appState.history.length - 1;
-        if (appState.history.length > appState.maxHistory) { appState.history.shift(); appState.historyIndex--; }
+        lastSavedState = currentState;
+        
+        if (appState.history.length > appState.maxHistory) {
+            appState.history.shift();
+            appState.historyIndex--;
+        }
+        
         updateHistoryUI();
     }
 
@@ -585,6 +834,7 @@ document.addEventListener('DOMContentLoaded', function() {
         appState.canvasBackgroundColor = snapshot.canvasBackgroundColor;
         appState.canvasTransparent = snapshot.canvasTransparent;
         appState.selectedObjects = [];
+        lastSavedState = getStateSnapshot();
         updateLayersUI();
         updateHistoryUI();
         resizeCanvas();
@@ -598,7 +848,8 @@ document.addEventListener('DOMContentLoaded', function() {
             historyItem.className = `history-item ${index === appState.historyIndex ? 'active' : ''}`;
             const time = new Date(snapshot.timestamp);
             const timeStr = time.toLocaleTimeString();
-            historyItem.innerHTML = `<div class="history-thumbnail"><canvas width="30" height="30"></canvas></div><div class="history-info"><div class="history-name">State ${index + 1}</div><div class="history-time">${timeStr}</div></div>`;
+            const actionName = snapshot.actionName || `State ${index + 1}`;
+            historyItem.innerHTML = `<div class="history-info"><div class="history-name">${actionName}</div><div class="history-time">${timeStr}</div></div>`;
             historyItem.addEventListener('click', () => { appState.historyIndex = index; loadFromHistory(); });
             historyList.appendChild(historyItem);
         });
@@ -614,10 +865,26 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function zoomIn() { appState.zoom = Math.min(appState.zoom * 1.2, 5); updateZoomDisplay(); }
-    function zoomOut() { appState.zoom = Math.max(appState.zoom / 1.2, 0.1); updateZoomDisplay(); }
-    function resetZoom() { appState.zoom = 1; appState.panX = 0; appState.panY = 0; updateZoomDisplay(); }
-    function updateZoomDisplay() { document.getElementById('zoom-level').textContent = `${Math.round(appState.zoom * 100)}%`; }
+    function zoomIn() {
+        appState.zoom = Math.min(appState.zoom * 1.2, 5);
+        applyViewTransform();
+    }
+    
+    function zoomOut() {
+        appState.zoom = Math.max(appState.zoom / 1.2, 0.1);
+        applyViewTransform();
+    }
+    
+    function resetZoom() {
+        appState.zoom = 1;
+        appState.panX = 0;
+        appState.panY = 0;
+        applyViewTransform();
+    }
+    
+    function updateZoomDisplay() {
+        document.getElementById('zoom-level').textContent = `${Math.round(appState.zoom * 100)}%`;
+    }
 
     function newProject() {
         if (confirm('Create a new project? Unsaved changes will be lost.')) {
@@ -996,6 +1263,8 @@ document.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('add-layer').addEventListener('click', () => addLayer());
         document.getElementById('delete-layer').addEventListener('click', deleteCurrentLayer);
+        document.getElementById('move-layer-up').addEventListener('click', moveLayerUp);
+        document.getElementById('move-layer-down').addEventListener('click', moveLayerDown);
         
         document.getElementById('undo-btn').addEventListener('click', undo);
         document.getElementById('redo-btn').addEventListener('click', redo);
@@ -1050,6 +1319,25 @@ document.addEventListener('DOMContentLoaded', function() {
         
         document.getElementById('confirm-text').addEventListener('click', confirmText);
         document.getElementById('cancel-text').addEventListener('click', hideTextInput);
+        
+        const inlineTextArea = document.getElementById('inline-text-area');
+        if (inlineTextArea) {
+            inlineTextArea.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    confirmInlineText();
+                } else if (e.key === 'Escape') {
+                    hideTextInput();
+                }
+            });
+            inlineTextArea.addEventListener('blur', (e) => {
+                setTimeout(() => {
+                    if (isEditingInlineText) {
+                        confirmInlineText();
+                    }
+                }, 100);
+            });
+        }
         
         document.getElementById('close-export-modal').addEventListener('click', hideExportModal);
         document.getElementById('cancel-export').addEventListener('click', hideExportModal);
